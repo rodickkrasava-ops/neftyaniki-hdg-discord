@@ -1,4 +1,51 @@
 (() => {
+  'use strict';
+
+  // 0. Client-side Security & Resilience Guards
+  const VERIFIED_DISCORD_URL = Object.freeze('https://discord.gg/ND2CHPD3E');
+
+  // Clickjacking / unauthorized iframe protection
+  try {
+    if (window.top !== window.self) {
+      window.top.location.replace(window.self.location.href);
+    }
+  } catch {
+    // Cross-origin frame blocked by browser; hide sensitive interactive UI if embedded
+    document.documentElement.style.display = 'none';
+    return;
+  }
+
+  // Sliding-window rate limiter to prevent rapid spam/abuse bursts on UI actions
+  const createRateLimiter = (maxCalls, windowMs) => {
+    const timestamps = [];
+    return () => {
+      const now = Date.now();
+      while (timestamps.length && now - timestamps[0] > windowMs) {
+        timestamps.shift();
+      }
+      if (timestamps.length >= maxCalls) {
+        return false;
+      }
+      timestamps.push(now);
+      return true;
+    };
+  };
+
+  const allowCopyAction = createRateLimiter(3, 5000);
+  const allowFilterAction = createRateLimiter(12, 3000);
+
+  // Enforce verified Discord invite URL integrity on all Discord links
+  document.querySelectorAll('a[href*="discord.gg"]').forEach((link) => {
+    link.setAttribute('href', VERIFIED_DISCORD_URL);
+    link.setAttribute('rel', 'noopener noreferrer nofollow');
+    link.addEventListener('click', (e) => {
+      if (link.getAttribute('href') !== VERIFIED_DISCORD_URL) {
+        e.preventDefault();
+        link.setAttribute('href', VERIFIED_DISCORD_URL);
+      }
+    });
+  });
+
   // 1. Navbar scroll state
   const navbar = document.querySelector('.navbar');
   const updateNavbar = () => {
@@ -33,6 +80,7 @@
 
   filterBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (!allowFilterAction()) return;
       const filter = btn.dataset.filter;
 
       filterBtns.forEach((b) => {
@@ -80,7 +128,11 @@
 
   document.querySelectorAll('.copy-invite-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      const invite = btn.dataset.invite || 'https://discord.gg/ND2CHPD3E';
+      if (!allowCopyAction()) {
+        showToast('Слишком частые нажатия — подожди пару секунд');
+        return;
+      }
+      const invite = VERIFIED_DISCORD_URL;
       try {
         await navigator.clipboard.writeText(invite);
         showToast('Ссылка на Discord скопирована!');
@@ -153,7 +205,10 @@
   );
 
   const renderSnow = () => {
-    if (!snowEnabled) return;
+    if (!snowEnabled || document.hidden) {
+      animationFrameId = null;
+      return;
+    }
     ctx.clearRect(0, 0, width, height);
     windOffset += (targetWind - windOffset) * 0.03;
 
@@ -207,6 +262,12 @@
       syncSnowState();
     });
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && snowEnabled && !animationFrameId) {
+      renderSnow();
+    }
+  });
 
   resize();
   syncSnowState();
